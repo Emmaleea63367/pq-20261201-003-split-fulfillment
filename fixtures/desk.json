@@ -1,0 +1,15 @@
+{
+  "name":"reserve-desk",
+  "zone":"north",
+  "profile":"default-north",
+  "order":{
+    "id":"reserve-request",
+    "zone":"north",
+    "product":"diesel-demo",
+    "quantity":4,
+    "purpose":"exercise",
+    "due":100
+  },
+  "features":["local-signing","protected-start"],
+  "stations":["primary","reserve"]
+}

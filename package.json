@@ -1,0 +1,13 @@
+{
+  "name": "reserve-dispatch-assurance",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": "22.23.4"},
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning app/cli.js",
+    "test": "node --test tests/*.test.js",
+    "build": "node app/check.js",
+    "acceptance": "node app/acceptance.js"
+  }
+}

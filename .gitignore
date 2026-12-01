@@ -1,0 +1,7 @@
+node_modules/
+var/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.pem
+*.key
