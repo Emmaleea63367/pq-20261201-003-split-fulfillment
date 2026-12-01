@@ -1,4 +1,4 @@
-export const sourceFormat=1;
+export const sourceFormat=2;
 
 export const tables=`
 CREATE TABLE installation (
@@ -94,6 +94,8 @@ CREATE TABLE orders (
 CREATE TABLE reservations (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES orders(id),
+  kind TEXT NOT NULL CHECK(kind IN ('whole','share')),
+  slot_start INTEGER NOT NULL DEFAULT 0 CHECK(slot_start>=0),
   station TEXT NOT NULL REFERENCES stations(id),
   profile TEXT NOT NULL,
   profile_revision INTEGER NOT NULL,
@@ -108,8 +110,7 @@ CREATE TABLE reservations (
   FOREIGN KEY(station,counter) REFERENCES observations(station,counter)
 ) STRICT;
 
-CREATE UNIQUE INDEX order_active_reservation ON reservations(order_id)
-  WHERE state IN ('held','dispatched','observed','review','completed');
+CREATE INDEX order_reservations ON reservations(order_id,state);
 CREATE INDEX station_reservations ON reservations(station,state,expires);
 
 CREATE TABLE permits (
@@ -134,6 +135,25 @@ CREATE TABLE receipts (
   review_reason TEXT,
   reviewed_at INTEGER
 ) STRICT;
+
+CREATE TABLE share_entries (
+  reservation TEXT NOT NULL REFERENCES reservations(id),
+  entry TEXT NOT NULL,
+  station TEXT NOT NULL,
+  station_counter INTEGER NOT NULL,
+  slot_start INTEGER NOT NULL CHECK(slot_start>=0),
+  units INTEGER NOT NULL CHECK(units>0),
+  outcome TEXT NOT NULL CHECK(outcome IN ('produced','unused')),
+  digest TEXT NOT NULL,
+  signed TEXT NOT NULL,
+  occurred_at INTEGER NOT NULL,
+  received_at INTEGER NOT NULL,
+  reviewed_by TEXT REFERENCES operators(id),
+  review_reason TEXT,
+  reviewed_at INTEGER,
+  PRIMARY KEY(reservation,entry)
+) STRICT;
+CREATE INDEX share_entry_order ON share_entries(reservation,slot_start);
 
 CREATE TABLE journal (
   sequence INTEGER PRIMARY KEY,

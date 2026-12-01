@@ -9,24 +9,28 @@ export function stopReviewerOrders(store,person,at,reviewer) {
     'SELECT id FROM orders WHERE confirmed_by=? AND closed_at IS NULL ORDER BY id',
     reviewer.id,
   );
+  const affectedOrders=[];
   let awaiting=0;
   let cancelled=0;
   let alreadyDone=0;
   for (const item of orders) {
-    const result=store.get(
-      "SELECT * FROM reservations WHERE order_id=? AND state<>'released'",
+    const results=store.all(
+      "SELECT * FROM reservations WHERE order_id=? AND state<>'released' ORDER BY id",
       item.id,
     );
-    if (!result) continue;
-    if (result.state==='completed') {
-      alreadyDone++;
-      continue;
+    if (!results.length) continue;
+    affectedOrders.push(item.id);
+    for (const result of results) {
+      if (result.state==='completed') {
+        alreadyDone++;
+        continue;
+      }
+      const state=revokeOne(store,person,at,result,'reviewer-disabled');
+      if (state==='released') cancelled++;
+      if (state==='review') awaiting++;
     }
-    const state=revokeOne(store,person,at,result,'reviewer-disabled');
-    if (state==='released') cancelled++;
-    if (state==='review') awaiting++;
   }
-  return {affectedOrders:orders.length,awaiting,cancelled,alreadyDone};
+  return {affectedOrders:affectedOrders.length,awaiting,cancelled,alreadyDone};
 }
 
 export function replaceReviewer(store,person,at,input) {
@@ -39,7 +43,7 @@ export function replaceReviewer(store,person,at,input) {
   ensure(prior.id===work.confirmed_by&&prior.disabled_at!==null,'STATE','原复核人仍有效或并非此工单复核人');
   ensure(work.closed_at===null&&at<work.due,'STATE','工单已关闭或已到期');
   ensure(!store.get(
-    "SELECT 1 FROM reservations WHERE order_id=? AND state NOT IN ('released')",work.id,
+    "SELECT 1 FROM reservations WHERE order_id=? AND state NOT IN ('released','completed') LIMIT 1",work.id,
   ),'STATE','原办理尚未确认终局，不可重新办理');
   const requestor=actor(store,work.opened_by,['dispatcher']);
   ensure(requestor.organization!==person.organization,'DENIED','须由独立组织复核');

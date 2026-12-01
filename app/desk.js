@@ -9,6 +9,8 @@ import { openOrder,confirmOrder } from '../dispatch/orders.js';
 import { allocationOptions,reserve,cancelHeld } from '../dispatch/reservations.js';
 import { issuePermit } from '../dispatch/permit.js';
 import { recordReceipt,reconcileReceipt } from '../dispatch/receipts.js';
+import { recordShareEntry,reconcileShareEntry } from '../dispatch/share-receipts.js';
+import { orderAccount } from '../dispatch/shares.js';
 import { closeOrder,runAtTerminal,sweep } from '../dispatch/lifecycle.js';
 import { clearIsolation,isolate,refreshAfterObservation,refreshAfterProfile,retireStation } from '../assurance/isolation.js';
 import { cases,inspect,stationReport,traceReservation } from '../assurance/inspection.js';
@@ -17,7 +19,7 @@ import { importInfo,importObservations,importPage } from '../terminal/imports.js
 import { stationAssignments,workQueue,zoneCapacity } from '../dispatch/queue.js';
 import { observationHistory,compareObservation,profileHistory } from '../terminal/diagnostics.js';
 import { explainReconciliation,zoneAssurance } from '../dispatch/review-summary.js';
-import { exportCompletion } from '../assurance/transfer-proof.js';
+import { exportCompletion,exportOrderCompletion } from '../assurance/transfer-proof.js';
 
 import { exportSlice } from '../assurance/audit-slice.js';
 import { exportValidDispatch,permitStatus } from '../dispatch/permit-status.js';
@@ -47,6 +49,7 @@ const cmds=Object.freeze(Object.assign(Object.create(null),{
   'observation-batch-info':inquire(all,importInfo),
   'observation-batches':inquire(all,importPage),
   'work-queue':inquire(all,workQueue),
+  'order-account':inquire(all,orderAccount),
   'zone-capacity':inquire(all,zoneCapacity),
   'station-assignments':inquire(all,stationAssignments),
   'observation-history':inquire(all,observationHistory),
@@ -72,6 +75,9 @@ const cmds=Object.freeze(Object.assign(Object.create(null),{
   'issue-permit':mutate(['dispatcher'],issuePermit),
   'record-receipt':mutate(regional,recordReceipt),
   'reconcile-receipt':mutate(['inspector'],reconcileReceipt),
+  'record-share-entry':mutate(regional,recordShareEntry),
+  'reconcile-share-entry':mutate(['inspector'],reconcileShareEntry),
+  'export-order-completion':inquire(all,exportOrderCompletion),
   'sweep':mutate(regional,sweep),
   'station-report':inquire(all,stationReport),
   'reservation-status':inquire(all,traceReservation),

@@ -70,6 +70,7 @@ export function setup(t) {
   const reserve=(id,order,station='primary',expires=35)=>dispatcher('reserve',{id,order,station,expires});
   const issue=id=>dispatcher('issue-permit',{reservation:id});
   const operate=(station,id,action='produce')=>desk.terminal('dispatch',terminalSet.get(station),{reservation:id,action});
+  const runTerminal=(station,input)=>desk.terminal('dispatch',terminalSet.get(station),input);
   const record=result=>inspect('record-receipt',result.receipt);
   const reconcile=(id,decision)=>inspect('reconcile-receipt',{reservation:id,decision});
   const enroll=(id='primary',values={})=>{
@@ -86,7 +87,7 @@ export function setup(t) {
   };
   return {
     root,deskPath,deskIdentity,image,features,profile,terminal,evidence,observe,request,reserve,
-    issue,operate,record,reconcile,enroll,run,execute,admin,dispatcher,inspect,audit,
+    issue,operate,runTerminal,record,reconcile,enroll,run,execute,admin,dispatcher,inspect,audit,
     local(id){ return terminalSet.get(id); },
     time(value){ at=value; },
     db(){ return desk.db; },

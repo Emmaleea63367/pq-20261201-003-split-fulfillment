@@ -4,8 +4,10 @@ import { requireZone } from '../core/roles.js';
 import { getStation, latestObservation, publicTrust, stationTrust } from '../terminal/profiles.js';
 import { verifyObservation } from '../terminal/evidence.js';
 import { reservation, occupied } from '../dispatch/reservations.js';
-import { checkPermit } from '../dispatch/permit.js';
+import { checkPermit,checkSharePermit } from '../dispatch/permit.js';
 import { verifyReceipt } from '../dispatch/receipts.js';
+import { verifyShareReceipt } from '../dispatch/share-receipts.js';
+import { entriesOf } from '../dispatch/shares.js';
 import { verifyJournal } from './journal.js';
 
 export function stationReport(store,person,at,input) {
@@ -54,7 +56,13 @@ export function traceReservation(store,person,_at,input) {
     row.id,
   );
   const current=latestObservation(store,station.id);
-  return {reservation:row,permit:permit??null,receipt:receipt??null,currentCounter:current?.counter??null};
+  const shareEntries=row.kind==='share'?entriesOf(store,row.id).map(entry=>({
+    entry:entry.entry,outcome:entry.outcome,slotStart:entry.slot_start,units:entry.units,
+    occurredAt:entry.occurred_at,receivedAt:entry.received_at,reviewedAt:entry.reviewed_at,
+    review:entry.review_reason,digest:entry.digest,
+  })):[];
+  return {reservation:row,permit:permit??null,receipt:receipt??null,shareEntries,
+    currentCounter:current?.counter??null};
 }
 
 function observationCheck(store,row) {
@@ -67,7 +75,55 @@ function observationCheck(store,row) {
   'INTEGRITY','观测索引与签名事实不符');
 }
 
+function shareCheck(store,row) {
+  const permit=store.get('SELECT * FROM permits WHERE reservation=?',row.id);
+  required(permit,'份额许可');
+  const signed=JSON.parse(permit.signed);
+  const p=checkSharePermit(store.identity.public,signed);
+  const source=required(store.get('SELECT * FROM observations WHERE station=? AND counter=?',row.station,row.counter),'原始证据');
+  const work=required(store.get('SELECT * FROM orders WHERE id=?',row.order_id),'工单');
+  ensure(permit.digest===checksum(signed)&&p.issued===permit.issued_at&&p.reservation===row.id&&
+    p.work===row.order_id&&p.station===row.station&&p.counter===row.counter&&p.profile===row.profile&&
+    p.revision===row.profile_revision&&p.observation===source.digest&&p.slotStart===row.slot_start&&
+    p.units===row.units&&p.product===work.product&&p.zone===work.zone&&p.purpose===work.purpose,
+  'INTEGRITY','份额许可未对应原始工单和站点证据');
+  const station=getStation(store,row.station);
+  const entries=entriesOf(store,row.id);
+  const seen=new Set();
+  let cursor=row.slot_start;
+  for (const entry of entries) {
+    const r=verifyShareReceipt(station.public,JSON.parse(entry.signed));
+    ensure(!seen.has(entry.entry),'INTEGRITY','份额条目重复');
+    seen.add(entry.entry);
+    ensure(entry.digest===checksum(JSON.parse(entry.signed))&&r.permit===permit.digest&&
+      r.reservation===row.id&&r.station===row.station&&r.entry===entry.entry&&
+      r.occurredAt===entry.occurred_at&&r.counter===entry.station_counter&&
+      r.outcome===entry.outcome&&r.slotStart===entry.slot_start&&r.units===entry.units&&
+      entry.received_at>=entry.occurred_at,'INTEGRITY','份额回执未对应实际签发');
+    ensure(r.slotStart>=row.slot_start&&r.slotStart+r.units<=row.slot_start+row.units,
+      'INTEGRITY','份额条目超出许可区间');
+    if (r.outcome==='produced') ensure(r.occurredAt<p.expires&&r.boot===p.boot,'INTEGRITY','份额凭单失效后产生');
+    if (entry.reviewed_at!==null) {
+      const wanted=r.outcome==='produced'?'recognize-produced':'release-unused';
+      ensure(entry.review_reason===wanted&&entry.reviewed_at>=entry.received_at,'INTEGRITY','份额复核决定与结果不符');
+    }
+    cursor=Math.max(cursor,r.slotStart+r.units);
+  }
+  // 同预约内份额互不重叠
+  const ranges=entries.map(entry=>({start:entry.slot_start,end:entry.slot_start+entry.units}))
+    .sort((a,b)=>a.start-b.start);
+  for (let i=1;i<ranges.length;i++) ensure(ranges[i].start>=ranges[i-1].end,'INTEGRITY','份额条目区间重叠');
+  if (row.state==='completed'||row.state==='released') {
+    ensure(cursor===row.slot_start+row.units&&entries.length>0&&entries.every(entry=>entry.reviewed_at!==null),
+      'INTEGRITY','终局预约未覆盖或未复核全部份额');
+    if (row.state==='completed') ensure(entries.every(entry=>entry.outcome==='produced'),'INTEGRITY','完成预约含未用份额');
+  } else {
+    ensure(['held','dispatched','observed','review'].includes(row.state),'INTEGRITY','未知预约状态');
+  }
+}
+
 function reservationCheck(store,row) {
+  if (row.kind==='share') return shareCheck(store,row);
   const permit=store.get('SELECT * FROM permits WHERE reservation=?',row.id);
   const receipt=store.get('SELECT * FROM receipts WHERE reservation=?',row.id);
   if (!permit) {

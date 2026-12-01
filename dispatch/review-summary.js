@@ -1,8 +1,21 @@
 import { code, ensure, required, shape } from '../core/input.js';
 import { requireZone } from '../core/roles.js';
-import { checkPermit } from './permit.js';
+import { checkPermit,checkSharePermit } from './permit.js';
 import { verifyReceipt } from './receipts.js';
+import { verifyShareReceipt } from './share-receipts.js';
 import { stationTrust } from '../terminal/profiles.js';
+import { accountFor,entriesOf } from './shares.js';
+
+function describeEntry(store,row,entry) {
+  const receipt=verifyShareReceipt(row.station_public,JSON.parse(entry.signed));
+  ensure(receipt.permit===row.permit_digest&&receipt.reservation===row.id,'INTEGRITY','份额回执与预约不符');
+  return {
+    entry:entry.entry,outcome:entry.outcome,slotStart:entry.slot_start,units:entry.units,
+    occurredAt:entry.occurred_at,receivedAt:entry.received_at,
+    reviewedAt:entry.reviewed_at,review:entry.review_reason,reviewedBy:entry.reviewed_by,
+    document:receipt.document,
+  };
+}
 
 export function explainReconciliation(store,actor,at,input) {
   shape(input,['order']);
@@ -18,7 +31,11 @@ export function explainReconciliation(store,actor,at,input) {
     WHERE r.order_id=? ORDER BY r.reserved_at,r.id
   `,work.id);
   const outcomes=attempts.map(row=>{
-    const permit=row.permit?checkPermit(store.identity.public,JSON.parse(row.permit)):null;
+    const permit=row.permit
+      ? (row.kind==='share'
+        ? checkSharePermit(store.identity.public,JSON.parse(row.permit))
+        : checkPermit(store.identity.public,JSON.parse(row.permit)))
+      : null;
     const receipt=row.receipt?verifyReceipt(row.station_public,JSON.parse(row.receipt)):null;
     ensure(!receipt||(permit&&receipt.permit===row.permit_digest&&receipt.reservation===row.id),
       'INTEGRITY','历史回执与预约不符');
@@ -26,21 +43,31 @@ export function explainReconciliation(store,actor,at,input) {
     if (permit) result=receipt?.outcome??'unknown';
     const held=row.state==='held'&&at<row.expires;
     const followUp=row.state==='review'||row.state==='observed'||(row.state==='dispatched'&&row.expires<=at);
+    const shareEntries=row.kind==='share'
+      ? entriesOf(store,row.id).map(entry=>describeEntry(store,row,entry))
+      : [];
     return {
-      reservation:row.id,station:row.station,state:row.state,result,held,followUp,
+      reservation:row.id,kind:row.kind,station:row.station,state:row.state,result,held,followUp,
+      slotStart:row.slot_start,units:row.units,
       issuedAt:permit?.issued??null,expires:row.expires,revokedAt:row.revoked_at??null,
       occurredAt:receipt?.occurredAt??null,receivedAt:row.received_at??null,
       reviewedAt:row.reviewed_at??null,review:row.review_reason??null,reviewedBy:row.reviewed_by??null,
+      entries:shareEntries,
     };
   });
-  const active=attempts.find(row=>row.state!=='released'&&!(row.state==='held'&&row.expires<=at));
-  const counted=outcomes.filter(row=>row.state==='completed').length;
-  const pending=active&&['dispatched','observed','review'].includes(active.state);
-  const status=counted?'completed':pending?'in-progress':work.closed_at!==null?'closed':
-    at>=work.due?'expired':active?'in-progress':work.confirmed_at===null?'unconfirmed':'unassigned';
-  const mayReallocate=status==='unassigned';
-  const unresolved=outcomes.filter(row=>row.followUp||row.result==='unknown'&&row.state==='dispatched');
-  return {id:work.id,zone:work.zone,status,mayReallocate,unresolved:unresolved.length,outcomes};
+  const account=accountFor(store,work,at);
+  const unresolved=outcomes.reduce((sum,row)=>sum+(row.followUp?1:0)+
+    (row.entries.filter(entry=>entry.reviewedAt===null).length),0)+
+    outcomes.filter(row=>row.kind==='whole'&&row.result==='unknown'&&row.state==='dispatched').length;
+  return {
+    id:work.id,zone:work.zone,status:account.status,
+    mayReallocate:account.reallocatable>0,
+    quantity:account.quantity,delivered:account.delivered,
+    awaitingReview:account.awaitingReview,outstandingUnits:account.outstandingUnits,
+    lockedUnits:account.lockedUnits,reallocatable:account.reallocatable,
+    freeRanges:account.freeRanges,
+    unresolved,outcomes,
+  };
 }
 
 export function zoneAssurance(store,actor,at,input) {

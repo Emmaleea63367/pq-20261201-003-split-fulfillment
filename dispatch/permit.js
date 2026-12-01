@@ -7,6 +7,7 @@ import { availableOrder } from './orders.js';
 import { reservation,transition } from './reservations.js';
 
 export const permitDomain='reserve-desk/permit/v1';
+export const sharePermitDomain='reserve-desk/permit-share/v1';
 
 export function checkPermit(publicKey,signed) {
   shape(signed,['payload','signature']);
@@ -20,6 +21,24 @@ export function checkPermit(publicKey,signed) {
   choice(p.product,['diesel-demo','gasoline-demo','blend-demo'],'模拟品类');
   choice(p.purpose,['regular','reserve','exercise'],'演练用途');
   integer(p.quantity,'数量',1,10_000);
+  ordered(p.issued,p.expires,'许可');
+  return p;
+}
+
+export function checkSharePermit(publicKey,signed) {
+  shape(signed,['payload','signature']);
+  const p=checkStamp(sharePermitDomain,signed,publicKey);
+  shape(p,['version','desk','reservation','work','station','zone','boot','counter','profile','revision',
+    'observation','product','purpose','slotStart','units','issued','expires']);
+  ensure(p.version===2,'FORMAT','份额许可版本不支持');
+  for (const key of ['desk','reservation','work','station','zone','boot','profile']) code(p[key],key);
+  integer(p.counter,'取证序号',1);
+  integer(p.revision,'配置版次',1);
+  integer(p.slotStart,'份额起点',0);
+  integer(p.units,'份额数量',1,10_000);
+  digest(p.observation,'终端证据');
+  choice(p.product,['diesel-demo','gasoline-demo','blend-demo'],'模拟品类');
+  choice(p.purpose,['regular','reserve','exercise'],'演练用途');
   ordered(p.issued,p.expires,'许可');
   return p;
 }
@@ -50,17 +69,20 @@ export function issuePermit(store,actor,at,input) {
   const profile=profileRevision(store,row.profile,row.profile_revision);
   const until=Math.min(row.expires,work.due,observation.sensed_at+profile.max_age);
   ensure(until>at,'TIME','许可没有可用期间');
-  const permit=stamp(permitDomain,{
+  const base={
     desk:store.identity.name,
     reservation:row.id,work:work.id,station:station.id,zone:station.zone,
     boot:observation.boot,counter:row.counter,profile:row.profile,revision:row.profile_revision,
-    observation:observation.digest,product:work.product,quantity:work.quantity,purpose:work.purpose,
+    observation:observation.digest,product:work.product,purpose:work.purpose,
     issued:at,expires:until,
-  },store.keys.signing);
+  };
+  const permit=row.kind==='share'
+    ? stamp(sharePermitDomain,{...base,version:2,slotStart:row.slot_start,units:row.units},store.keys.signing)
+    : stamp(permitDomain,{...base,quantity:work.quantity},store.keys.signing);
   store.change('INSERT INTO permits(reservation,digest,signed,issued_at) VALUES(?,?,?,?)',
     row.id,checksum(permit),canonical(permit),at);
   transition(store,actor,at,row,'dispatched','permit-issued');
-  event(store,actor,at,'issue-permit',row.id,{station:station.id,digest:checksum(permit),until});
+  event(store,actor,at,'issue-permit',row.id,{station:station.id,kind:row.kind,digest:checksum(permit),until});
   return permit;
 }
 

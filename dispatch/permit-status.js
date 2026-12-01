@@ -4,7 +4,7 @@ import { requireZone } from '../core/roles.js';
 import { getStation,stationTrust } from '../terminal/profiles.js';
 import { order } from './orders.js';
 import { reservation } from './reservations.js';
-import { checkPermit } from './permit.js';
+import { checkPermit,checkSharePermit } from './permit.js';
 
 export function permitStatus(store,person,at,input) {
   shape(input,['reservation']);
@@ -16,7 +16,11 @@ export function permitStatus(store,person,at,input) {
   const trust=stationTrust(store,station,at);
   const reasons=[];
   if (!permit) reasons.push('not-issued');
-  const payload=permit?checkPermit(store.identity.public,JSON.parse(permit.signed)):null;
+  const payload=permit
+    ? (row.kind==='share'
+      ? checkSharePermit(store.identity.public,JSON.parse(permit.signed))
+      : checkPermit(store.identity.public,JSON.parse(permit.signed)))
+    : null;
   if (permit) {
     ensure(payload.reservation===row.id&&payload.station===station.id&&checksum(JSON.parse(permit.signed))===permit.digest,
       'INTEGRITY','许可签名或索引不一致');
@@ -35,8 +39,9 @@ export function permitStatus(store,person,at,input) {
   } else reasons.push('requires-inspection');
   const receipt=store.get('SELECT outcome,reviewed_at FROM receipts WHERE reservation=?',row.id);
   return {
-    id:row.id,state:row.state,eligible:reasons.length===0,reasons:[...new Set(reasons)],
-    permit:permit?{digest:permit.digest,issuedAt:permit.issued_at,expires:payload.expires,counter:payload.counter}:null,
+    id:row.id,kind:row.kind,state:row.state,eligible:reasons.length===0,reasons:[...new Set(reasons)],
+    permit:permit?{digest:permit.digest,issuedAt:permit.issued_at,expires:payload.expires,counter:payload.counter,
+      slotStart:row.kind==='share'?row.slot_start:null,units:row.kind==='share'?row.units:null}:null,
     resolution:receipt?{outcome:receipt.outcome,reviewedAt:receipt.reviewed_at}:null,
   };
 }

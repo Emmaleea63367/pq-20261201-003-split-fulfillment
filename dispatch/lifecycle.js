@@ -5,6 +5,7 @@ import { getStation } from '../terminal/profiles.js';
 import { order } from './orders.js';
 import { reservation, transition } from './reservations.js';
 import { currentPermit, getPermit } from './permit.js';
+import { shareRow } from './shares.js';
 
 export function revokeOne(store,person,at,row,why) {
   if (row.state==='held') {
@@ -25,11 +26,14 @@ export function closeOrder(store,person,at,input) {
   const work=order(store,input.order);
   requireZone(person,work.zone);
   ensure(work.closed_at===null,'STATE','工单已经关闭');
-  const active=store.get("SELECT * FROM reservations WHERE order_id=? AND state<>'released'",work.id);
-  const result=active?revokeOne(store,person,at,active,'order-closed'):null;
+  const active=store.all("SELECT * FROM reservations WHERE order_id=? AND state<>'released' ORDER BY id",work.id);
+  const affected=active.map(row=>({id:row.id,state:revokeOne(store,person,at,row,'order-closed')}));
   store.change('UPDATE orders SET closed_at=? WHERE id=?',at,work.id);
-  event(store,person,at,'close-order',work.id,{reservation:active?.id??null,state:result});
-  return {id:work.id,closedAt:at,reservation:active?.id??null,state:result};
+  event(store,person,at,'close-order',work.id,{affected});
+  const single=active.length===1?affected[0]:null;
+  return {id:work.id,closedAt:at,
+    reservation:single?.id??active[0]?.id??null,
+    state:single?.state??null,affected};
 }
 
 export function sweep(store,person,at,input) {
@@ -55,13 +59,30 @@ export function sweep(store,person,at,input) {
 }
 
 export function runAtTerminal(store,person,at,terminal,input) {
-  shape(input,['reservation','action']);
-  ensure(['produce','confirm-unused','recover'].includes(input.action),'INPUT','模拟终端动作不支持');
+  shape(input,['reservation','action'],['entry','units']);
+  ensure(['produce','confirm-unused','recover','seal-unused'].includes(input.action),'INPUT','模拟终端动作不支持');
   const row=reservation(store,input.reservation);
   const station=getStation(store,row.station);
   requireZone(person,station.zone);
   ensure(terminal.identity.station===station.id&&terminal.identity.public===station.public,
     'DENIED','模拟终端与登记身份不同');
+  if (row.kind==='share') {
+    shareRow(store,row.id);
+    const entry=code(input.entry,'办理条目');
+    const earlier=terminal.shareResult(row.id,entry);
+    if (input.action==='recover') {
+      ensure(earlier,'MISSING','终端尚无可恢复回执');
+      return earlier;
+    }
+    if (earlier) return earlier;
+    const permit=getPermit(store,row.id);
+    const signed=JSON.parse(permit.signed);
+    if (input.action==='seal-unused') {
+      ensure(permit.revoked_at!==null||at>=signed.payload.expires,'STATE','有效许可不能提前封存未用份额');
+    }
+    return terminal.processShare(signed,at,
+      {entry,action:input.action,...(input.units===undefined?{}:{units:input.units})});
+  }
   const earlier=terminal.result(row.id);
   if (input.action==='recover') {
     ensure(earlier,'MISSING','终端尚无可恢复回执');
